@@ -12,6 +12,7 @@ import httpx
 from s2auth.client import pairing_core
 from s2auth.client.connection_store import ConnectionStore
 from s2auth.client.dao import Dao
+from s2auth.client.pairing_qr import PairingQRMethod, parse_pairing_qr_payload
 from s2auth.client.settings import ClientSettings
 from s2auth.common.model.s2_connect_common import (
     CommunicationProtocol,
@@ -223,6 +224,54 @@ class PairingClient:
         hooks: PairingClientHooks | None = None,
     ) -> "PairingClient":
         return cls(settings=settings, storage=storage, hooks=hooks)
+
+    @classmethod
+    def from_qr_payload(
+        cls,
+        payload: str,
+        settings: ClientSettings,
+        storage: ConnectionStore | None = None,
+        hooks: PairingClientHooks | None = None,
+    ) -> "PairingClient":
+        """Create a client from scanned QR text, using settings for other options."""
+        qr = parse_pairing_qr_payload(payload)
+        if qr.method != PairingQRMethod.DIRECT:
+            raise ValueError("QR long-polling pairing is not supported.")
+
+        target = urlparse(qr.target)
+        try:
+            target.port
+        except ValueError as exc:
+            raise ValueError("QR direct pairing URL has an invalid port.") from exc
+        if target.username is not None or target.password is not None:
+            raise ValueError("QR direct pairing URLs with user information are not supported.")
+        if target.query or target.fragment or "?" in qr.target or "#" in qr.target:
+            raise ValueError("QR direct pairing URLs with a query or fragment are not supported.")
+        if any(char.isspace() for char in qr.target):
+            raise ValueError("QR direct pairing URLs must not contain whitespace.")
+
+        node_id, token = pairing_core.split_pairing_code(qr.pairing_code)
+        if not token or node_id == "":
+            raise ValueError("QR pairing code must contain a token and a non-empty node ID if specified.")
+        if node_id is not None:
+            try:
+                UUID(node_id)
+            except ValueError:
+                if not node_id.isalnum():
+                    raise ValueError("QR pairing node ID must be a UUID or alphanumeric alias.") from None
+
+        if qr.deployment == Deployment.WAN and settings.domain_name is not None and not settings.domain_name.strip():
+            raise ValueError("WAN pairing requires a non-empty domain_name.")
+
+        qr_settings = settings.model_copy(
+            update={
+                "server_url": qr.target,
+                "pairing_token": token,
+                "pairing_s2_node_id": node_id,
+                "client_deployment": qr.deployment,
+            }
+        )
+        return cls(settings=qr_settings, storage=storage, hooks=hooks)
 
     async def pair(self) -> PairingResult:
         self._emit_operation_start("pair", self.settings.pairing_s2_node_id)

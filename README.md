@@ -102,8 +102,26 @@ assert decoded == info
 ```
 
 Parsing does not start pairing; the application must use the decoded details
-with its pairing flow. Treat the payload and QR image as secrets: they contain
-the pairing code. Protect and discard them according to the code's lifetime.
+with its pairing flow. To create a client directly from scanner text:
+
+```python
+from s2auth.client import ClientSettings, PairingClient
+
+client = PairingClient.from_qr_payload(payload, settings=ClientSettings())
+result = await client.pair()
+```
+
+The factory supports direct pairing for LAN and WAN. Long polling is not
+implemented and raises `ValueError`. It also rejects URLs containing user
+information, a query or a fragment. The QR URL, deployment and pairing code
+replace those in the supplied settings, without modifying the original.
+Other settings, including TLS options and an explicit WAN `domain_name`, are
+preserved. When no WAN domain is configured, the URL hostname is used.
+The pairing code can be a token or an `alias-token` (or `UUID-token`).
+Optional `storage` and `hooks` arguments work as with `from_settings`.
+
+Treat the payload and QR image as secrets: they contain the pairing code.
+Protect and discard them according to the code's lifetime.
 
 Hooks:
 
