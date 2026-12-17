@@ -1,5 +1,10 @@
 # Release Notes
 
+## Unreleased
+
+- Added QR code pairing support with `parse_pairing_qr_payload()` and `encode_pairing_qr_payload()` utilities for the format `S2C:1:L/W:D/L:code:target`.
+- Added `PairingClient.from_qr_payload()` factory method to create pairing clients directly from scanned QR text.
+
 ## v0.1.2
 
 - Updated pairing attempt handling to treat `PairingAttemptId` as an opaque string (not UUID-only), aligned with the S2 Connect spec.
