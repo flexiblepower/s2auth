@@ -12,7 +12,8 @@ from pydantic import AnyUrl, TypeAdapter
 from pytest_mock.plugin import MockerFixture
 
 from s2auth.client.dao import Dao
-from s2auth.client.pairing import strip_pairing_url
+from s2auth.client.pairing import PairingClient, strip_pairing_url
+from s2auth.client.settings import ClientSettings
 from s2auth.client.pairing_core import (add_header, confirmToken,
                                         connect,
                                         finalize_pairing, perform_pairing,
@@ -353,6 +354,59 @@ async def test_pairing_uuid_node_id_is_sent_as_node_id(
     assert payload.nodeId is not None
     assert str(payload.nodeId.root) == uuid_node_id
     assert payload.nodeIdAlias is None
+
+
+async def test_qr_pairing_stores_connection_under_code_alias(
+    mock_AsyncClient: tuple[MagicMock, MagicMock],
+    s2_client_description: NodeDescription,
+) -> None:
+    """Verify that QR pairing with alias-token format stores under the alias."""
+    store = InMemoryStore()
+
+    # Verify that from_qr_payload correctly extracts the alias and token
+    client = PairingClient.from_qr_payload(
+        f"S2C:1:W:D:{PAIRING_CODE}:https://{DOMAIN_NAME}/v1",
+        ClientSettings(client_s2_node_id="123e4567-e89b-12d3-a456-426614174001"),
+        storage=store,
+    )
+
+    # Settings should have the extracted token and alias as the node ID
+    assert client.settings.pairing_token == PAIRING_TOKEN
+    assert client.settings.pairing_s2_node_id == "550e8400"
+    assert client.settings.server_url == f"https://{DOMAIN_NAME}/v1"
+    assert client.settings.client_deployment == Deployment.WAN
+
+    # Perform pairing using the extracted settings
+    assert client.settings.server_url is not None
+    success = await perform_pairing(
+        pairing_uri=strip_pairing_url(client.settings.server_url),
+        pairing_code=PAIRING_CODE,  # Use original code to test split logic
+        storage=store,
+        role=client.settings.client_role,
+        deployment=client.settings.client_deployment,
+        supported_s2_message_versions=client.settings.supported_s2_versions,
+        supported_communication_protocols=["WebSocket"],
+        supportedHmacHashingAlgorithms=["SHA256"],
+        s2_client_description=s2_client_description,
+        domain_name=DOMAIN_NAME,
+        ssl_certfile="./tests/localhost.local.chain.pem",
+    )
+
+    assert success
+    # Verify connection was stored under the alias
+    connection_details = store.load_connection_details("550e8400")
+    assert connection_details is not None
+    assert connection_details["access_token"]
+
+    # Verify the request included the nodeIdAlias
+    _, mock_client = mock_AsyncClient
+    request_call = next(
+        c for c in mock_client.post.await_args_list
+        if c.args and str(c.args[0]).endswith("/requestPairing")
+    )
+    request = RequestPairingPostRequest.model_validate_json(str(request_call.kwargs["content"]))
+    assert request.nodeIdAlias is not None
+    assert request.nodeIdAlias.root == "550e8400"
 
 
 async def test_paiting_cem(dao: Dao, mocker: MockerFixture, mock_AsyncClient: tuple[MagicMock, MagicMock], s2_client_description: NodeDescription) -> None:

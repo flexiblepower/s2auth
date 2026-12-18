@@ -80,6 +80,14 @@ def resolve_http_hooks(
     return None
 
 
+def split_pairing_code(pairing_code: str | None) -> tuple[str | None, str | None]:
+    """Split an optional node alias from a pairing token."""
+    if pairing_code is not None and "-" in pairing_code:
+        node_id, token = pairing_code.rsplit("-", 1)
+        return node_id, token
+    return None, pairing_code
+
+
 async def perform_pairing(pairing_uri: str,
                pairing_code: str | None,
                storage: ConnectionStore,
@@ -135,12 +143,10 @@ async def perform_pairing(pairing_uri: str,
 
     if pairingS2NodeId is not None:
         pairing_s2_node_id, pairing_token = pairingS2NodeId, pairing_code
-    elif pairing_code is not None and '-' in pairing_code:
+    else:
         # Keep backward compatibility with "alias-token" pairing codes while
         # preserving hyphens in aliases (for example UUID-based aliases).
-        pairing_s2_node_id, pairing_token = pairing_code.rsplit('-', 1)
-    else:
-        pairing_s2_node_id, pairing_token = None, pairing_code
+        pairing_s2_node_id, pairing_token = split_pairing_code(pairing_code)
 
     if not pairing_token and s2_role == Role.RM:
         raise S2PairingError("Access token required for pairing RM")

@@ -63,6 +63,66 @@ asyncio.run(run_pairing_flow())
 
 `pair()` returns `PairingResult`, `connect()` returns `ConnectResult`, and `unpair()` returns `UnpairResult`.
 
+## Pairing QR payloads
+
+The QR helpers encode and parse version 1 pairing **text** in the form
+`S2C:<version>:<deployment>:<method>:<pairingCode>:<target>`. Deployment is
+`L` (LAN) or `W` (WAN); method is `D` (direct) or `L` (long polling).
+The direct target must be an HTTPS URL; the long-polling target is an S2 node
+ID (UUID). Parsing or encoding invalid data raises `ValueError`.
+
+The helpers do not generate or scan QR images. For example, install
+[Segno](https://segno.readthedocs.io/) separately with `pip install segno`,
+then generate a PNG:
+
+```python
+import segno
+
+from s2auth.client.pairing_qr import (
+    PairingQRData,
+    PairingQRMethod,
+    encode_pairing_qr_payload,
+    parse_pairing_qr_payload,
+)
+from s2auth.common.model import Deployment
+
+info = PairingQRData(
+    version=1,
+    deployment=Deployment.LAN,
+    method=PairingQRMethod.DIRECT,
+    pairing_code="example-code",  # Replace with the active server pairing code.
+    target="https://device.example.com/pairing/v1",
+)
+payload = encode_pairing_qr_payload(info)
+segno.make(payload).save("pairing.png", scale=5)
+
+# On the receiving side, pass text from a QR scanner to the parser.
+decoded = parse_pairing_qr_payload(payload)
+assert decoded == info
+```
+
+Parsing does not start pairing; the application must use the decoded details
+with its pairing flow. To create a client directly from scanner text:
+
+```python
+from s2auth.client import ClientSettings, PairingClient
+
+client = PairingClient.from_qr_payload(payload, settings=ClientSettings())
+result = await client.pair()
+```
+
+The factory supports direct pairing for LAN and WAN. Long polling is not
+implemented and raises `ValueError`. It also rejects URLs containing user
+information, a query or a fragment. The QR URL, deployment and pairing code
+replace those in the supplied settings, without modifying the original.
+Other settings, including TLS options and an explicit WAN `domain_name`, are
+preserved. When no WAN domain is configured, the URL hostname is used.
+The pairing code can be a token or an `alias-token` (or `UUID-token`).
+Optional `storage` and `hooks` arguments work as with `from_settings`.
+
+Treat the payload and QR image as secrets: they contain the pairing code.
+Protect and discard them according to the code's lifetime.
+
 Hooks:
 
 ```python
